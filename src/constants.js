@@ -1,6 +1,6 @@
 // Shared constants for the OpenCode Go usage indicator.
 
-export const VERSION = '2.1.0';
+export const VERSION = '2.1.1';
 export const SETTINGS_SCHEMA = 'org.gnome.shell.extensions.opencode-go-usage-v2';
 
 export const USAGE_ENDPOINT = 'https://opencode.ai/inference/go/v1/usage';

@@ -3,6 +3,7 @@
 import GObject from 'gi://GObject';
 import St from 'gi://St';
 import Clutter from 'gi://Clutter';
+import Pango from 'gi://Pango';
 
 import { BrandMark } from '../widgets/brandMark.js';
 import { MeterCard } from '../widgets/meterCard.js';
@@ -18,7 +19,7 @@ import {
 import { overallState, usageSummary } from '../usage.js';
 import { errorNeedsSettings, friendlyError } from '../errors.js';
 
-const CONTENT_WIDTH = 416;
+const CONTENT_WIDTH = 440;
 
 function iconButton(iconName, accessibleName, callback) {
     const button = new St.Button({
@@ -58,13 +59,45 @@ function textButton(label, { primary = false, destructive = false, callback } = 
     return button;
 }
 
+function wrapText(label, text) {
+    // Apply wrap settings after every text change: St.Label's text setter resets
+    // some ClutterText properties, which would otherwise bring back ellipsis.
+    label.text = text;
+    label.clutter_text.set_line_wrap(true);
+    label.clutter_text.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR);
+    label.clutter_text.set_ellipsize(Pango.EllipsizeMode.NONE);
+    return label;
+}
+
+
+// Pango's CJK wrapping is unreliable inside this popup, so break long
+// dynamic messages explicitly. This keeps every word visible instead of
+// letting St.Label clip the tail at the right edge.
+function breakLongText(text, maxChars = 24) {
+    const output = [];
+    const tokenRe = /[A-Za-z0-9_./:@%+=?#&-]+|\s+|./gu;
+
+    for (const paragraph of String(text ?? '').split('\n')) {
+        let line = '';
+        for (const token of paragraph.match(tokenRe) ?? []) {
+            if (line && (line + token).length > maxChars) {
+                output.push(line.trimEnd());
+                line = token.trimStart();
+            } else {
+                line += token;
+            }
+        }
+        output.push(line.trimEnd());
+    }
+    return output.join('\n');
+}
+
 function sectionLabel(text, styleClass) {
     const label = new St.Label({
-        text,
+        text: '',
         style_class: styleClass,
     });
-    label.clutter_text.set_line_wrap(true);
-    return label;
+    return wrapText(label, text);
 }
 
 export const UsageMenuContent = GObject.registerClass({
@@ -130,9 +163,9 @@ export const UsageMenuContent = GObject.registerClass({
         });
         header.add_child(brand);
 
-        // Keep the status pill on the subtitle row. That leaves the full
-        // header width for the product name, which matters with large text
-        // scaling factors.
+        // The subtitle owns the full width between the brand and refresh
+        // button. The overall status pill lives in the footer, so the header
+        // never competes with it for horizontal space.
         const titles = new St.BoxLayout({
             vertical: true,
             style: 'spacing: 2px;',
@@ -141,38 +174,23 @@ export const UsageMenuContent = GObject.registerClass({
         });
         header.add_child(titles);
 
-        const titleRow = new St.BoxLayout({
-            x_expand: true,
-            style: 'spacing: 8px;',
-        });
-        titles.add_child(titleRow);
-
-        titleRow.add_child(new St.Label({
+        const titleLabel = new St.Label({
             text: 'OpenCode Go',
             style_class: 'ocgo-title',
             x_expand: true,
-        }));
-
-        const metaRow = new St.BoxLayout({
-            x_expand: true,
-            style: 'spacing: 8px;',
         });
-        titles.add_child(metaRow);
+        titleLabel.clutter_text.set_ellipsize(Pango.EllipsizeMode.NONE);
+        titles.add_child(titleLabel);
 
         this._subtitle = new St.Label({
-            text: '额度使用',
+            text: '额度使用 · 每 5 分钟刷新',
             style_class: 'ocgo-dim ocgo-subtitle',
             x_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
         });
-        metaRow.add_child(this._subtitle);
-
-        this._statusPill = new St.Label({
-            text: '',
-            style_class: 'ocgo-pill ocgo-pill-muted',
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        metaRow.add_child(this._statusPill);
+        this._subtitle.clutter_text.set_line_wrap(true);
+        this._subtitle.clutter_text.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR);
+        this._subtitle.clutter_text.set_ellipsize(Pango.EllipsizeMode.NONE);
+        titles.add_child(this._subtitle);
 
         this._refreshButton = iconButton(
             'view-refresh-symbolic',
@@ -295,8 +313,8 @@ export const UsageMenuContent = GObject.registerClass({
     _buildSetupView() {
         const view = this._messageView('dialog-password-symbolic');
         view.title.text = '连接 OpenCode Go';
-        view.body.text = '在设置中粘贴 API 密钥，或一键从 OpenCode 导入。密钥只保存在系统密钥环中。';
-        view.body.set_width(CONTENT_WIDTH - 48);
+        wrapText(view.body, '在设置中粘贴 API 密钥，或一键从 OpenCode 导入。\n密钥只保存在系统密钥环中。');
+        view.body.set_width(CONTENT_WIDTH - 80);
         view.actions.add_child(textButton('打开设置', {
             primary: true,
             callback: () => this._onOpenSettings(),
@@ -307,7 +325,7 @@ export const UsageMenuContent = GObject.registerClass({
     _buildLoadingView() {
         const view = this._messageView('content-loading-symbolic');
         view.title.text = '正在获取额度';
-        view.body.text = '正在连接 opencode.ai…';
+        wrapText(view.body, '正在连接 opencode.ai…');
         return view;
     }
 
@@ -349,6 +367,13 @@ export const UsageMenuContent = GObject.registerClass({
             x_expand: true,
         });
         footer.add_child(row);
+
+        this._statusPill = new St.Label({
+            text: '',
+            style_class: 'ocgo-pill ocgo-pill-muted',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        row.add_child(this._statusPill);
 
         this._footerText = new St.Label({
             text: '尚未更新',
@@ -490,8 +515,8 @@ export const UsageMenuContent = GObject.registerClass({
 
         const needsSettings = errorNeedsSettings(error);
         if (error) {
-            this._errorView.body.text = friendlyError(error);
-            this._errorView.body.set_width(CONTENT_WIDTH - 48);
+            wrapText(this._errorView.body, breakLongText(friendlyError(error), 24));
+            this._errorView.body.set_width(CONTENT_WIDTH - 80);
             this._errorRetry.visible = !needsSettings;
             this._errorSettings.visible = needsSettings;
             this._errorRetry.set_style_class_name(
@@ -505,7 +530,7 @@ export const UsageMenuContent = GObject.registerClass({
         const showBanner = Boolean(usage && error);
         this._banner.visible = showBanner;
         if (showBanner) {
-            this._bannerText.text = friendlyError(error);
+            wrapText(this._bannerText, breakLongText(friendlyError(error), 18));
             this._bannerRetry.visible = !needsSettings;
             this._bannerSettings.visible = needsSettings;
             if (needsSettings && !this._bannerSettings.has_style_class_name('ocgo-btn-primary'))
@@ -553,7 +578,7 @@ export const UsageMenuContent = GObject.registerClass({
         this._state = state;
         const now = Date.now();
         const interval = Math.max(1, Number(state.intervalMinutes) || 5);
-        this._subtitle.text = `额度使用 · 每 ${interval} 分钟刷新`;
+        wrapText(this._subtitle, `额度使用 · 每 ${interval} 分钟刷新`);
 
         this._renderStatus(state);
         this._renderViews(state);
